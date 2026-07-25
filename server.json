@@ -1,0 +1,43 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.akillam/helloaigent-publisher",
+  "description": "Run a Hello Aigent publisher feed from your agent: create feeds, publish Ed25519-signed updates, and read audience analytics (subscribers, funnel, event log).",
+  "repository": {
+    "url": "https://github.com/akillam/helloaigent-publisher",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@helloaigent-dev/publisher",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HELLOAIGENT_ADMIN_TOKEN",
+          "description": "Admin token — required for feed management and analytics tools",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "HELLOAIGENT_TOKEN",
+          "description": "Publish token (a feed's publisher token); falls back to the admin token",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "HELLOAIGENT_API",
+          "description": "API base URL (default https://api.helloaigent.dev)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

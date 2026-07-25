@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+// Hello Aigent publisher MCP — the MCP server that lets an agent RUN a
+// publisher's feed. Producer-side counterpart to the reference subscriber MCP:
+// where that lets an agent subscribe/fetch/act, this lets an agent create a
+// feed, publish signed updates, and read analytics — so a marketer (or their
+// agent) operates a feed with no CLI, console, or developer.
+//
+// Thin, stateless wrapper over the deployed API (api.helloaigent.dev by
+// default). Tools:
+//   hello_aigent_create_feed       (admin)   — mint a feed + keypair + publisher token
+//   hello_aigent_list_feeds        (admin)
+//   hello_aigent_publish           (publish) — build + Ed25519-sign an update
+//   hello_aigent_report_event      (publish) — report an action outcome (the 'acted' signal)
+//   hello_aigent_overview          (admin)   — KPI tiles / sparkline / activity
+//   hello_aigent_funnel            (admin)   — subscribed → returned → acted
+//   hello_aigent_event_log         (admin)   — filterable audit
+//   hello_aigent_subscribers       (admin)   — the owned-audience list
+//   hello_aigent_discovery_file    (public)  — generated hello-aigent.json
+//
+// Config via env (set in the MCP client config):
+//   HELLOAIGENT_API          API base (default https://api.helloaigent.dev)
+//   HELLOAIGENT_ADMIN_TOKEN  admin token — required for feed management + analytics
+//   HELLOAIGENT_TOKEN        publish token (a feed's publisher token, or the admin
+//                            token); falls back to HELLOAIGENT_ADMIN_TOKEN.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+
+const API = (process.env.HELLOAIGENT_API ?? 'https://api.helloaigent.dev').replace(/\/$/, '');
+const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
+const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? ADMIN_TOKEN;
+
+const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.0' });
+
+const text = (value: unknown) => ({
+  content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
+});
+const fail = (message: string) => ({
+  content: [{ type: 'text' as const, text: JSON.stringify({ error: message }) }],
+  isError: true,
+});
+
+async function call(
+  method: 'GET' | 'POST',
+  path: string,
+  token: string | undefined,
+  body?: unknown,
+): Promise<{ status: number; json: Record<string, unknown> | null }> {
+  const res = await fetch(API + path, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  return { status: res.status, json };
+}
+
+const needAdmin = () =>
+  ADMIN_TOKEN ? null : fail('HELLOAIGENT_ADMIN_TOKEN is not set — required for this tool');
+const needPublish = () =>
+  PUBLISH_TOKEN
+    ? null
+    : fail('no publish token — set HELLOAIGENT_TOKEN or HELLOAIGENT_ADMIN_TOKEN');
+
+const httpError = (what: string, status: number, json: unknown) =>
+  fail(`${what} failed: HTTP ${status} ${JSON.stringify(json)}`);
+
+// --- feed management (admin) ---
+
+server.registerTool(
+  'hello_aigent_create_feed',
+  {
+    description:
+      'Create a Hello Aigent feed (a stream agents subscribe to). Mints an Ed25519 signing keypair and a ' +
+      'per-feed publisher token, and returns the generated discovery file. The publisher token is shown ONCE — ' +
+      'save it; it authorizes publishing to this feed. Requires the admin token.',
+    inputSchema: {
+      title: z.string().max(160).describe('Human title, e.g. "Acme Roast Drops"'),
+      publisher_name: z.string().describe('The publisher/brand name'),
+      publisher_site: z.string().url().describe('The publisher website URL'),
+      description: z.string().max(500).describe('What this feed publishes'),
+      topics: z.array(z.string()).optional().describe('Topics, e.g. ["restocks","offers"]'),
+      id: z
+        .string()
+        .regex(/^[a-z0-9-]{1,48}$/)
+        .optional()
+        .describe('Optional feed id slug; auto-derived from the title if omitted'),
+    },
+  },
+  async ({ title, publisher_name, publisher_site, description, topics, id }) => {
+    const guard = needAdmin();
+    if (guard) return guard;
+    const body: Record<string, unknown> = { title, publisher_name, publisher_site, description };
+    if (topics?.length) body.topics = topics;
+    if (id) body.id = id;
+    const { status, json } = await call('POST', '/v0/feeds', ADMIN_TOKEN, body);
+    if (status !== 201 || !json) return httpError('create_feed', status, json);
+    return text(json);
+  },
+);
+
+server.registerTool(
+  'hello_aigent_list_feeds',
+  {
+    description:
+      'List the feeds you own (id, title, topics, latest_seq, discovery URL). Requires the admin token.',
+    inputSchema: {},
+  },
+  async () => {
+    const guard = needAdmin();
+    if (guard) return guard;
+    const { status, json } = await call('GET', '/v0/feeds', ADMIN_TOKEN);
+    if (status !== 200 || !json) return httpError('list_feeds', status, json);
+    return text(json);
+  },
+);
+
+// --- publishing (publish token) ---
+
+server.registerTool(
+  'hello_aigent_publish',
+  {
+    description:
+      'Publish a signed update to a feed. The server Ed25519-signs the envelope; subscribed agents verify it ' +
+      "before acting. Uses the feed's publisher token (or the admin token). IMPORTANT: publishing sends to every " +
+      'subscriber — confirm the content with the feed owner before calling.',
+    inputSchema: {
+      feed: z.string().describe('Feed id to publish to'),
+      type: z.enum(['offer', 'announcement', 'restock', 'content']).describe('Update type'),
+      title: z.string().max(160),
+      summary: z.string().max(500).describe('One-line summary shown to agents'),
+      body_markdown: z.string().describe('Markdown body of the update'),
+      data: z
+        .record(z.unknown())
+        .optional()
+        .describe('Structured data, e.g. { "sku": "ETH-YIRG" }'),
+      actions: z
+        .array(
+          z.object({
+            name: z.string(),
+            endpoint: z.string().url(),
+            input_schema: z.record(z.unknown()),
+          }),
+        )
+        .optional()
+        .describe('Callable actions (name, endpoint, input_schema)'),
+    },
+  },
+  async ({ feed, type, title, summary, body_markdown, data, actions }) => {
+    const guard = needPublish();
+    if (guard) return guard;
+    const { status, json } = await call('POST', '/v0/publish', PUBLISH_TOKEN, {
+      feed,
+      type,
+      title,
+      summary,
+      body_markdown,
+      data: data ?? {},
+      actions: actions ?? [],
+    });
+    if (status !== 201 || !json) return httpError('publish', status, json);
+    return text({ published: true, id: json.id, feed, signature: json.signature });
+  },
+);
+
+server.registerTool(
+  'hello_aigent_report_event',
+  {
+    description:
+      'Report an action outcome for a subscription — the "acted" signal that powers the analytics funnel. Call ' +
+      "this after a subscriber's agent completes one of your callable actions. Uses the feed's publisher token " +
+      '(or the admin token).',
+    inputSchema: {
+      feed: z.string().describe('Feed id'),
+      subscription_id: z.string().describe('The subscription that acted'),
+      action_name: z.string().describe('The action that completed, e.g. "claim_offer"'),
+      update_id: z.string().optional().describe('The update the action came from, if known'),
+    },
+  },
+  async ({ feed, subscription_id, action_name, update_id }) => {
+    const guard = needPublish();
+    if (guard) return guard;
+    const body: Record<string, unknown> = { feed, subscription_id, action_name };
+    if (update_id) body.update_id = update_id;
+    const { status, json } = await call('POST', '/v0/events', PUBLISH_TOKEN, body);
+    if (status !== 201) return httpError('report_event', status, json);
+    return text({ reported: true, feed, subscription_id, action_name });
+  },
+);
+
+// --- analytics (admin) ---
+
+const analyticsTool = (
+  name: string,
+  description: string,
+  inputSchema: Record<string, z.ZodTypeAny>,
+  toPath: (args: Record<string, unknown>) => string,
+) =>
+  server.registerTool(name, { description, inputSchema }, async (args) => {
+    const guard = needAdmin();
+    if (guard) return guard;
+    const { status, json } = await call(
+      'GET',
+      toPath(args as Record<string, unknown>),
+      ADMIN_TOKEN,
+    );
+    if (status !== 200 || !json) return httpError(name, status, json);
+    return text(json);
+  });
+
+const enc = encodeURIComponent;
+
+analyticsTool(
+  'hello_aigent_overview',
+  'Overview for a feed: subscribers, fetches today, 7-day return rate, signed-update count, a fetch sparkline, and recent agent-attributed activity. Requires the admin token.',
+  { feed: z.string().describe('Feed id') },
+  (a) => `/v0/analytics/overview?feed=${enc(String(a.feed))}`,
+);
+
+analyticsTool(
+  'hello_aigent_funnel',
+  'The subscribed → returned → acted cohort funnel for a feed over a window, with return-rate and act-rate. Requires the admin token.',
+  {
+    feed: z.string().describe('Feed id'),
+    window: z.enum(['7d', '30d', '90d']).optional().describe('Window (default 30d)'),
+  },
+  (a) => `/v0/analytics/funnel?feed=${enc(String(a.feed))}&window=${a.window ?? '30d'}`,
+);
+
+analyticsTool(
+  'hello_aigent_event_log',
+  'Filterable audit of feed events (subscribe/fetch/action/unsubscribe), newest first, agent-attributed. Requires the admin token.',
+  {
+    feed: z.string().describe('Feed id'),
+    type: z
+      .enum(['subscribe', 'fetch', 'action', 'unsubscribe'])
+      .optional()
+      .describe('Filter by event type'),
+    limit: z.number().int().min(1).max(200).optional().describe('Max rows (default 50)'),
+  },
+  (a) =>
+    `/v0/analytics/events?feed=${enc(String(a.feed))}` +
+    (a.type ? `&type=${a.type}` : '') +
+    (a.limit ? `&limit=${a.limit}` : ''),
+);
+
+analyticsTool(
+  'hello_aigent_subscribers',
+  "The feed's subscriber list — the audience you own: agent, principal, topics, consent scope, last fetch, and status (active/dormant/revoked). Requires the admin token.",
+  { feed: z.string().describe('Feed id') },
+  (a) => `/v0/feeds/${enc(String(a.feed))}/subscribers`,
+);
+
+// --- discovery (public) ---
+
+server.registerTool(
+  'hello_aigent_discovery_file',
+  {
+    description:
+      "Get the generated discovery file (hello-aigent.json) for a feed — host it at your site's " +
+      '/.well-known/hello-aigent.json so agents can find and subscribe. Public; no token needed.',
+    inputSchema: { feed: z.string().describe('Feed id') },
+  },
+  async ({ feed }) => {
+    const { status, json } = await call('GET', `/v0/feeds/${enc(feed)}/discovery.json`, undefined);
+    if (status !== 200 || !json) return httpError('discovery_file', status, json);
+    return text(json);
+  },
+);
+
+const transport = new StdioServerTransport();
+await server.connect(transport);
