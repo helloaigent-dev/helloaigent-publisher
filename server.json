@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.akillam/helloaigent-publisher",
-  "description": "Run a Hello Aigent publisher feed from your agent: create feeds, publish Ed25519-signed updates, and read audience analytics (subscribers, funnel, event log).",
+  "description": "Run a Hello Aigent feed from your agent: create feeds, publish signed updates, read analytics.",
   "repository": {
     "url": "https://github.com/akillam/helloaigent-publisher",
     "source": "github"
