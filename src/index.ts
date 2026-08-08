@@ -6,29 +6,46 @@
 // agent) operates a feed with no CLI, console, or developer.
 //
 // Thin, stateless wrapper over the deployed API (api.helloaigent.dev by
-// default). Tools:
-//   hello_aigent_create_feed       (admin)   — mint a feed + keypair + publisher token
-//   hello_aigent_list_feeds        (admin)
-//   hello_aigent_publish           (publish) — build + Ed25519-sign an update
-//   hello_aigent_report_event      (publish) — report an action outcome (the 'acted' signal)
-//   hello_aigent_overview          (admin)   — KPI tiles / sparkline / activity
-//   hello_aigent_funnel            (admin)   — subscribed → returned → acted
-//   hello_aigent_event_log         (admin)   — filterable audit
-//   hello_aigent_subscribers       (admin)   — the owned-audience list
-//   hello_aigent_discovery_file    (public)  — generated hello-aigent.json
+// default). Tools (auth: "key" = workspace API key, HELLOAIGENT_API_KEY;
+// "admin" = HELLOAIGENT_ADMIN_TOKEN; a key or the admin token both work
+// everywhere "key" is listed — the key scopes to its own workspace, the
+// admin token doesn't scope at all):
+//   hello_aigent_create_feed       (key/admin) — mint a feed + keypair + publisher token
+//   hello_aigent_list_feeds        (key/admin)
+//   hello_aigent_publish           (publish)   — build + Ed25519-sign an update (feed's own
+//                                               token, a key for a feed you own, or admin)
+//   hello_aigent_report_event      (publish)   — report an action outcome (the 'acted' signal)
+//   hello_aigent_overview          (key/admin) — KPI tiles / sparkline / activity
+//   hello_aigent_funnel            (key/admin) — subscribed → returned → acted
+//   hello_aigent_event_log         (key/admin) — filterable audit
+//   hello_aigent_subscribers       (key/admin) — the owned-audience list
+//   hello_aigent_discovery_file    (public)    — generated hello-aigent.json
 //
 // Config via env (set in the MCP client config):
 //   HELLOAIGENT_API          API base (default https://api.helloaigent.dev)
-//   HELLOAIGENT_ADMIN_TOKEN  admin token — required for feed management + analytics
-//   HELLOAIGENT_TOKEN        publish token (a feed's publisher token, or the admin
-//                            token); falls back to HELLOAIGENT_ADMIN_TOKEN.
+//   HELLOAIGENT_API_KEY      workspace API key (hak_...) — a self-serve user's credential;
+//                            authorizes feed management + analytics + publish for feeds
+//                            THEIR workspace owns, and nothing else. Preferred over
+//                            HELLOAIGENT_ADMIN_TOKEN when both are set — this is the
+//                            credential a self-serve user can actually be handed; the
+//                            admin token is a global ops credential no self-serve user
+//                            is ever given.
+//   HELLOAIGENT_ADMIN_TOKEN  admin token — unrestricted, ops/dogfood only. Alternative
+//                            to HELLOAIGENT_API_KEY for feed management + analytics.
+//   HELLOAIGENT_TOKEN        publish token (a feed's own publisher token); falls back to
+//                            HELLOAIGENT_API_KEY, then HELLOAIGENT_ADMIN_TOKEN.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
 const API = (process.env.HELLOAIGENT_API ?? 'https://api.helloaigent.dev').replace(/\/$/, '');
+const API_KEY = process.env.HELLOAIGENT_API_KEY;
 const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
-const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? ADMIN_TOKEN;
+// The "operate this workspace" credential (feed create/list, analytics):
+// prefer the workspace API key over the global admin token when both are
+// set — see the env-var comment block above.
+const CONSOLE_CREDENTIAL = API_KEY ?? ADMIN_TOKEN;
+const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? CONSOLE_CREDENTIAL;
 
 const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.0' });
 
@@ -58,17 +75,23 @@ async function call(
   return { status: res.status, json };
 }
 
-const needAdmin = () =>
-  ADMIN_TOKEN ? null : fail('HELLOAIGENT_ADMIN_TOKEN is not set — required for this tool');
+const needConsoleCredential = () =>
+  CONSOLE_CREDENTIAL
+    ? null
+    : fail(
+        'no workspace credential — set HELLOAIGENT_API_KEY (preferred) or HELLOAIGENT_ADMIN_TOKEN',
+      );
 const needPublish = () =>
   PUBLISH_TOKEN
     ? null
-    : fail('no publish token — set HELLOAIGENT_TOKEN or HELLOAIGENT_ADMIN_TOKEN');
+    : fail(
+        'no publish token — set HELLOAIGENT_TOKEN, HELLOAIGENT_API_KEY, or HELLOAIGENT_ADMIN_TOKEN',
+      );
 
 const httpError = (what: string, status: number, json: unknown) =>
   fail(`${what} failed: HTTP ${status} ${JSON.stringify(json)}`);
 
-// --- feed management (admin) ---
+// --- feed management (workspace API key or admin token) ---
 
 server.registerTool(
   'hello_aigent_create_feed',
@@ -76,7 +99,8 @@ server.registerTool(
     description:
       'Create a Hello Aigent feed (a stream agents subscribe to). Mints an Ed25519 signing keypair and a ' +
       'per-feed publisher token, and returns the generated discovery file. The publisher token is shown ONCE — ' +
-      'save it; it authorizes publishing to this feed. Requires the admin token.',
+      'save it; it authorizes publishing to this feed. Requires a workspace API key (creates the feed in that ' +
+      "key's workspace) or the admin token.",
     inputSchema: {
       title: z.string().max(160).describe('Human title, e.g. "Acme Roast Drops"'),
       publisher_name: z.string().describe('The publisher/brand name'),
@@ -91,12 +115,12 @@ server.registerTool(
     },
   },
   async ({ title, publisher_name, publisher_site, description, topics, id }) => {
-    const guard = needAdmin();
+    const guard = needConsoleCredential();
     if (guard) return guard;
     const body: Record<string, unknown> = { title, publisher_name, publisher_site, description };
     if (topics?.length) body.topics = topics;
     if (id) body.id = id;
-    const { status, json } = await call('POST', '/v0/feeds', ADMIN_TOKEN, body);
+    const { status, json } = await call('POST', '/v0/feeds', CONSOLE_CREDENTIAL, body);
     if (status !== 201 || !json) return httpError('create_feed', status, json);
     return text(json);
   },
@@ -106,13 +130,15 @@ server.registerTool(
   'hello_aigent_list_feeds',
   {
     description:
-      'List the feeds you own (id, title, topics, latest_seq, discovery URL). Requires the admin token.',
+      'List the feeds you own (id, title, topics, latest_seq, discovery URL). With a workspace API key, lists ' +
+      "only that workspace's feeds; with the admin token, lists every feed. Requires a workspace API key or the " +
+      'admin token.',
     inputSchema: {},
   },
   async () => {
-    const guard = needAdmin();
+    const guard = needConsoleCredential();
     if (guard) return guard;
-    const { status, json } = await call('GET', '/v0/feeds', ADMIN_TOKEN);
+    const { status, json } = await call('GET', '/v0/feeds', CONSOLE_CREDENTIAL);
     if (status !== 200 || !json) return httpError('list_feeds', status, json);
     return text(json);
   },
@@ -125,8 +151,9 @@ server.registerTool(
   {
     description:
       'Publish a signed update to a feed. The server Ed25519-signs the envelope; subscribed agents verify it ' +
-      "before acting. Uses the feed's publisher token (or the admin token). IMPORTANT: publishing sends to every " +
-      'subscriber — confirm the content with the feed owner before calling.',
+      "before acting. Uses the feed's own publisher token, a workspace API key (for a feed your workspace owns), " +
+      'or the admin token. IMPORTANT: publishing sends to every subscriber — confirm the content with the feed ' +
+      'owner before calling.',
     inputSchema: {
       feed: z.string().describe('Feed id to publish to'),
       type: z.enum(['offer', 'announcement', 'restock', 'content']).describe('Update type'),
@@ -171,8 +198,8 @@ server.registerTool(
   {
     description:
       'Report an action outcome for a subscription — the "acted" signal that powers the analytics funnel. Call ' +
-      "this after a subscriber's agent completes one of your callable actions. Uses the feed's publisher token " +
-      '(or the admin token).',
+      "this after a subscriber's agent completes one of your callable actions. Uses the feed's own publisher " +
+      'token, a workspace API key, or the admin token.',
     inputSchema: {
       feed: z.string().describe('Feed id'),
       subscription_id: z.string().describe('The subscription that acted'),
@@ -191,7 +218,7 @@ server.registerTool(
   },
 );
 
-// --- analytics (admin) ---
+// --- analytics (workspace API key or admin token) ---
 
 const analyticsTool = (
   name: string,
@@ -200,12 +227,12 @@ const analyticsTool = (
   toPath: (args: Record<string, unknown>) => string,
 ) =>
   server.registerTool(name, { description, inputSchema }, async (args) => {
-    const guard = needAdmin();
+    const guard = needConsoleCredential();
     if (guard) return guard;
     const { status, json } = await call(
       'GET',
       toPath(args as Record<string, unknown>),
-      ADMIN_TOKEN,
+      CONSOLE_CREDENTIAL,
     );
     if (status !== 200 || !json) return httpError(name, status, json);
     return text(json);
@@ -215,14 +242,14 @@ const enc = encodeURIComponent;
 
 analyticsTool(
   'hello_aigent_overview',
-  'Overview for a feed: subscribers, fetches today, 7-day return rate, signed-update count, a fetch sparkline, and recent agent-attributed activity. Requires the admin token.',
+  'Overview for a feed: subscribers, fetches today, 7-day return rate, signed-update count, a fetch sparkline, and recent agent-attributed activity. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
   { feed: z.string().describe('Feed id') },
   (a) => `/v0/analytics/overview?feed=${enc(String(a.feed))}`,
 );
 
 analyticsTool(
   'hello_aigent_funnel',
-  'The subscribed → returned → acted cohort funnel for a feed over a window, with return-rate and act-rate. Requires the admin token.',
+  'The subscribed → returned → acted cohort funnel for a feed over a window, with return-rate and act-rate. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
   {
     feed: z.string().describe('Feed id'),
     window: z.enum(['7d', '30d', '90d']).optional().describe('Window (default 30d)'),
@@ -232,7 +259,7 @@ analyticsTool(
 
 analyticsTool(
   'hello_aigent_event_log',
-  'Filterable audit of feed events (subscribe/fetch/action/unsubscribe), newest first, agent-attributed. Requires the admin token.',
+  'Filterable audit of feed events (subscribe/fetch/action/unsubscribe), newest first, agent-attributed. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
   {
     feed: z.string().describe('Feed id'),
     type: z
@@ -249,7 +276,7 @@ analyticsTool(
 
 analyticsTool(
   'hello_aigent_subscribers',
-  "The feed's subscriber list — the audience you own: agent, principal, topics, consent scope, last fetch, and status (active/dormant/revoked). Requires the admin token.",
+  "The feed's subscriber list — the audience you own: agent, principal, topics, consent scope, last fetch, and status (active/dormant/revoked). Requires a workspace API key (for a feed your workspace owns) or the admin token.",
   { feed: z.string().describe('Feed id') },
   (a) => `/v0/feeds/${enc(String(a.feed))}/subscribers`,
 );

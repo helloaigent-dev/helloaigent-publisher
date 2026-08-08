@@ -1,7 +1,7 @@
 {
   "name": "@helloaigent-dev/publisher",
-  "version": "0.1.0",
-  "mcpName": "io.github.akillam/helloaigent-publisher",
+  "version": "0.1.1",
+  "mcpName": "io.github.helloaigent-dev/helloaigent-publisher",
   "description": "Hello Aigent publisher MCP — an MCP server that lets an agent run a publisher's feed: create feeds, publish signed updates, and read analytics (subscribers, funnel, event log).",
   "license": "MIT",
   "type": "module",
@@ -15,10 +15,10 @@
   "homepage": "https://helloaigent.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/akillam/helloaigent-publisher.git"
+    "url": "git+https://github.com/helloaigent-dev/helloaigent-publisher.git"
   },
   "bugs": {
-    "url": "https://github.com/akillam/helloaigent-publisher/issues"
+    "url": "https://github.com/helloaigent-dev/helloaigent-publisher/issues"
   },
   "keywords": [
     "hello-aigent",

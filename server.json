@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.akillam/helloaigent-publisher",
+  "name": "io.github.helloaigent-dev/helloaigent-publisher",
   "description": "Run a Hello Aigent feed from your agent: create feeds, publish signed updates, read analytics.",
   "repository": {
-    "url": "https://github.com/akillam/helloaigent-publisher",
+    "url": "https://github.com/helloaigent-dev/helloaigent-publisher",
     "source": "github"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@helloaigent-dev/publisher",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "transport": {
         "type": "stdio"
       },
