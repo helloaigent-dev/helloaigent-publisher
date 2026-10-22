@@ -1,6 +1,6 @@
 {
   "name": "@helloaigent-dev/publisher",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "mcpName": "io.github.helloaigent-dev/helloaigent-publisher",
   "description": "Hello Aigent publisher MCP — an MCP server that lets an agent run a publisher's feed: create feeds, publish signed updates, and read analytics (subscribers, funnel, event log).",
   "license": "MIT",
@@ -38,7 +38,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "zod": "^3.24.0"
   },
   "devDependencies": {

@@ -47,7 +47,7 @@ const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
 const CONSOLE_CREDENTIAL = API_KEY ?? ADMIN_TOKEN;
 const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? CONSOLE_CREDENTIAL;
 
-const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.0' });
+const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.2' });
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
