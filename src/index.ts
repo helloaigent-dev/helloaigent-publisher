@@ -47,7 +47,7 @@ const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
 const CONSOLE_CREDENTIAL = API_KEY ?? ADMIN_TOKEN;
 const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? CONSOLE_CREDENTIAL;
 
-const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.2' });
+const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.3' });
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
@@ -279,6 +279,135 @@ analyticsTool(
   "The feed's subscriber list — the audience you own: agent, principal, topics, consent scope, last fetch, and status (active/dormant/revoked). Requires a workspace API key (for a feed your workspace owns) or the admin token.",
   { feed: z.string().describe('Feed id') },
   (a) => `/v0/feeds/${enc(String(a.feed))}/subscribers`,
+);
+
+server.registerTool(
+  'hello_aigent_traffic',
+  {
+    description:
+      'Agent traffic visibility for a feed: live user-triggered fetches (split by read-only fetchers vs. identified acting agents), search crawlers, training scrapers, top paths, and recent live visits. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
+    inputSchema: {
+      feed: z.string().describe('Feed id'),
+      window: z
+        .enum(['7d', '30d', '90d', '365d'])
+        .optional()
+        .describe('Window (default 30d; Free plan supports up to 30d, Pro up to 365d)'),
+    },
+  },
+  async ({ feed, window }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const { status, json } = await call(
+      'GET',
+      `/v0/analytics/traffic?feed=${enc(String(feed))}&window=${window ?? '30d'}`,
+      CONSOLE_CREDENTIAL,
+    );
+    if (status !== 200 || !json) return httpError('hello_aigent_traffic', status, json);
+    // Strip untrusted stranger User-Agent strings before returning telemetry to
+    // an LLM agent that also holds publish tools (prompt-injection boundary, S2).
+    const sanitized = { ...json };
+    if (Array.isArray(sanitized.recent_live)) {
+      sanitized.recent_live = sanitized.recent_live.map((row) => {
+        if (!row || typeof row !== 'object') return row;
+        const { user_agent_raw: _omit, ...rest } = row as Record<string, unknown>;
+        return rest;
+      });
+    }
+    return text(sanitized);
+  },
+);
+
+// --- inbound inbox (Phase 2: workspace API key or admin token) ---
+
+server.registerTool(
+  'hello_aigent_inbox_list',
+  {
+    description:
+      'List inbound agent conversations for a feed (default: awaiting_business and escalated, oldest first). Requires a workspace API key (for a feed your workspace owns) or the admin token.',
+    inputSchema: {
+      feed: z.string().describe('Feed id'),
+      state: z
+        .enum(['awaiting_business', 'awaiting_agent', 'escalated', 'closed'])
+        .optional()
+        .describe('Optional single state filter (default returns awaiting_business + escalated)'),
+      limit: z.number().int().min(1).max(100).optional().describe('Max rows (default 50)'),
+    },
+  },
+  async ({ feed, state, limit }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const body: Record<string, unknown> = {};
+    if (state) body.state = state;
+    if (limit !== undefined) body.limit = limit;
+    const { status, json } = await call(
+      'POST',
+      `/v0/feeds/${enc(feed)}/inbox`,
+      CONSOLE_CREDENTIAL,
+      body,
+    );
+    if (status !== 200 || !json) return httpError('inbox_list', status, json);
+    return text(json);
+  },
+);
+
+server.registerTool(
+  'hello_aigent_inbox_thread',
+  {
+    description:
+      'Read the full message thread for an inbound agent conversation (including the visitor’s untrusted message text, self-declared unverified principal, and any signed replies). Call this before replying with hello_aigent_inbox_reply. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
+    inputSchema: {
+      feed: z.string().describe('Feed id'),
+      conversation_id: z.string().describe('Conversation id (cnv_...)'),
+    },
+  },
+  async ({ feed, conversation_id }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const { status, json } = await call(
+      'GET',
+      `/v0/feeds/${enc(feed)}/conversations/${enc(conversation_id)}`,
+      CONSOLE_CREDENTIAL,
+    );
+    if (status !== 200 || !json) return httpError('inbox_thread', status, json);
+    return text(json);
+  },
+);
+
+server.registerTool(
+  'hello_aigent_inbox_reply',
+  {
+    description:
+      'Send an Ed25519-signed reply to an inbound agent conversation (non-binding answer; optionally set escalate=true to leave the conversation escalated for human follow-up). Outbound secret scanner blocks live credentials. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
+    inputSchema: {
+      feed: z.string().describe('Feed id'),
+      conversation_id: z.string().describe('Conversation id (cnv_...)'),
+      body_markdown: z.string().max(8000).describe('Markdown reply to the visiting agent'),
+      role: z.enum(['business_bot', 'owner']).optional().describe('Sender role (default "owner")'),
+      escalate: z
+        .boolean()
+        .optional()
+        .describe('Set true to store a holding reply and mark the conversation escalated'),
+      data: z.record(z.unknown()).optional().describe('Optional structured data'),
+      citations: z.array(z.string()).max(20).optional().describe('Optional citation URLs'),
+    },
+  },
+  async ({ feed, conversation_id, body_markdown, role, escalate, data, citations }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const body: Record<string, unknown> = { body_markdown };
+    if (role) body.role = role;
+    if (escalate !== undefined) body.escalate = escalate;
+    if (data) body.data = data;
+    if (citations) body.citations = citations;
+    const { status, json } = await call(
+      'POST',
+      `/v0/feeds/${enc(feed)}/conversations/${enc(conversation_id)}/reply`,
+      CONSOLE_CREDENTIAL,
+      body,
+    );
+    if (status !== 201 || !json) return httpError('inbox_reply', status, json);
+    return text(json);
+  },
 );
 
 // --- discovery (public) ---
