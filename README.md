@@ -16,6 +16,13 @@ A marketer operates their owned agent audience by telling their agent — no CLI
 | `hello_aigent_funnel` | workspace key or admin | subscribed → returned → acted funnel |
 | `hello_aigent_event_log` | workspace key or admin | Filterable, attributed audit log |
 | `hello_aigent_subscribers` | workspace key or admin | The owned-audience list (consent-aware) |
+| `hello_aigent_traffic` | workspace key or admin | Edge agent-traffic visibility (live users, search crawlers, training scrapers) |
+| `hello_aigent_verify_site` | workspace key or admin | Live domain verification (`/.well-known/hello-aigent.json` + `<head>` tag) |
+| `hello_aigent_inbox_config` | workspace key or admin | Read or update inbound agent inbox settings (`enabled`, webhook, alerts, caps) |
+| `hello_aigent_inbox_list` | workspace key or admin | List inbound agent conversations awaiting reply or escalated |
+| `hello_aigent_inbox_thread` | workspace key or admin | Read a full inbound conversation thread |
+| `hello_aigent_inbox_reply` | workspace key or admin | Post an Ed25519-signed reply to an inbound agent conversation |
+| `hello_aigent_usage` | workspace key or admin | Workspace plan, limits, and live quota usage |
 | `hello_aigent_discovery_file` | public | Generated `hello-aigent.json` to host at `/.well-known/` |
 
 "workspace key" means a `hak_...` **workspace API key** — mint one from the Hello Aigent console (Feeds → Give your agent access, or System → API keys) once you've signed up. It scopes every tool above to *your own* workspace: `create_feed` creates in your workspace, `list_feeds`/analytics/`subscribers` only ever see feeds your workspace owns, and `publish`/`report_event` only work on feeds your workspace owns. It is **not** admin-equivalent — it cannot create, list, or revoke API keys (that requires signing in to the console itself).

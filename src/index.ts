@@ -47,7 +47,7 @@ const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
 const CONSOLE_CREDENTIAL = API_KEY ?? ADMIN_TOKEN;
 const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? CONSOLE_CREDENTIAL;
 
-const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.3' });
+const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.4' });
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
@@ -58,7 +58,7 @@ const fail = (message: string) => ({
 });
 
 async function call(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
   token: string | undefined,
   body?: unknown,
@@ -239,6 +239,10 @@ const analyticsTool = (
   });
 
 const enc = encodeURIComponent;
+const feedSlugSchema = z
+  .string()
+  .regex(/^[a-z0-9-]{1,64}$/)
+  .describe('Feed id slug (lowercase letters, digits, hyphens)');
 
 analyticsTool(
   'hello_aigent_overview',
@@ -277,7 +281,7 @@ analyticsTool(
 analyticsTool(
   'hello_aigent_subscribers',
   "The feed's subscriber list — the audience you own: agent, principal, topics, consent scope, last fetch, and status (active/dormant/revoked). Requires a workspace API key (for a feed your workspace owns) or the admin token.",
-  { feed: z.string().describe('Feed id') },
+  { feed: feedSlugSchema },
   (a) => `/v0/feeds/${enc(String(a.feed))}/subscribers`,
 );
 
@@ -325,7 +329,7 @@ server.registerTool(
     description:
       'List inbound agent conversations for a feed (default: awaiting_business and escalated, oldest first). Requires a workspace API key (for a feed your workspace owns) or the admin token.',
     inputSchema: {
-      feed: z.string().describe('Feed id'),
+      feed: feedSlugSchema,
       state: z
         .enum(['awaiting_business', 'awaiting_agent', 'escalated', 'closed'])
         .optional()
@@ -356,7 +360,7 @@ server.registerTool(
     description:
       'Read the full message thread for an inbound agent conversation (including the visitor’s untrusted message text, self-declared unverified principal, and any signed replies). Call this before replying with hello_aigent_inbox_reply. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
     inputSchema: {
-      feed: z.string().describe('Feed id'),
+      feed: feedSlugSchema,
       conversation_id: z.string().describe('Conversation id (cnv_...)'),
     },
   },
@@ -379,7 +383,7 @@ server.registerTool(
     description:
       'Send an Ed25519-signed reply to an inbound agent conversation (non-binding answer; optionally set escalate=true to leave the conversation escalated for human follow-up). Outbound secret scanner blocks live credentials. Requires a workspace API key (for a feed your workspace owns) or the admin token.',
     inputSchema: {
-      feed: z.string().describe('Feed id'),
+      feed: feedSlugSchema,
       conversation_id: z.string().describe('Conversation id (cnv_...)'),
       body_markdown: z.string().max(8000).describe('Markdown reply to the visiting agent'),
       role: z.enum(['business_bot', 'owner']).optional().describe('Sender role (default "owner")'),
@@ -410,6 +414,147 @@ server.registerTool(
   },
 );
 
+// --- site verification, inbox config & workspace usage ---
+
+server.registerTool(
+  'hello_aigent_verify_site',
+  {
+    description:
+      'Run a live domain ownership check for a feed (`POST /v0/feeds/:id/verify-site`). Verifies that ' +
+      '/.well-known/hello-aigent.json is reachable, valid, matches this feed signing key & endpoints, and ' +
+      'that the site root includes the autodiscovery <link> tag. Passing lifts unverified caps and unlocks Talk. ' +
+      'Requires a workspace API key (for a feed your workspace owns) or the admin token.',
+    inputSchema: {
+      feed: feedSlugSchema,
+      site_url: z
+        .string()
+        .url()
+        .optional()
+        .describe('Optional override URL to check (must share the feed publisher_site hostname)'),
+    },
+  },
+  async ({ feed, site_url }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const body: Record<string, unknown> = {};
+    if (site_url) body.site_url = site_url;
+    const { status, json } = await call(
+      'POST',
+      `/v0/feeds/${enc(feed)}/verify-site`,
+      CONSOLE_CREDENTIAL,
+      body,
+    );
+    if (status !== 200 || !json) return httpError('verify_site', status, json);
+    return text(json);
+  },
+);
+
+server.registerTool(
+  'hello_aigent_inbox_config',
+  {
+    description:
+      "Read or update a feed's inbound agent inbox configuration (`GET` when no update fields are passed; " +
+      '`PATCH` when any setting is provided). Use `enabled: true` after site verification passes to turn on ' +
+      'Door 2 HTTP conversations and Door 3 Remote MCP. Requires a workspace API key or the admin token.',
+    inputSchema: {
+      feed: feedSlugSchema,
+      enabled: z.boolean().optional().describe('Enable or disable the inbound agent inbox'),
+      webhook_url: z
+        .string()
+        .url()
+        .nullable()
+        .optional()
+        .describe('Optional HTTPS webhook URL (pass null to clear)'),
+      rotate_webhook_secret: z
+        .boolean()
+        .optional()
+        .describe('Set true to rotate the webhook signing secret (returned once)'),
+      alert_email: z
+        .string()
+        .email()
+        .nullable()
+        .optional()
+        .describe('Optional alert email for new/escalated conversations (pass null to clear)'),
+      alert_on_new: z.boolean().optional().describe('Send email alert on new conversation'),
+      alert_on_escalate: z.boolean().optional().describe('Send email alert on escalation'),
+      max_turns: z.number().int().min(1).max(50).optional().describe('Max turns per conversation'),
+      daily_new_cap: z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe('Daily cap on new conversations'),
+      daily_wake_cap: z
+        .number()
+        .int()
+        .min(0)
+        .max(1000)
+        .optional()
+        .describe('Daily cap on webhook wakes'),
+    },
+  },
+  async ({
+    feed,
+    enabled,
+    webhook_url,
+    rotate_webhook_secret,
+    alert_email,
+    alert_on_new,
+    alert_on_escalate,
+    max_turns,
+    daily_new_cap,
+    daily_wake_cap,
+  }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const patch: Record<string, unknown> = {};
+    if (enabled !== undefined) patch.enabled = enabled;
+    if (webhook_url !== undefined) patch.webhook_url = webhook_url;
+    if (rotate_webhook_secret !== undefined) patch.rotate_webhook_secret = rotate_webhook_secret;
+    if (alert_email !== undefined) patch.alert_email = alert_email;
+    if (alert_on_new !== undefined) patch.alert_on_new = alert_on_new;
+    if (alert_on_escalate !== undefined) patch.alert_on_escalate = alert_on_escalate;
+    if (max_turns !== undefined) patch.max_turns = max_turns;
+    if (daily_new_cap !== undefined) patch.daily_new_cap = daily_new_cap;
+    if (daily_wake_cap !== undefined) patch.daily_wake_cap = daily_wake_cap;
+
+    const hasPatch = Object.keys(patch).length > 0;
+    const { status, json } = await call(
+      hasPatch ? 'PATCH' : 'GET',
+      `/v0/feeds/${enc(feed)}/inbox-config`,
+      CONSOLE_CREDENTIAL,
+      hasPatch ? patch : undefined,
+    );
+    if (status !== 200 || !json) return httpError('inbox_config', status, json);
+    return text(json);
+  },
+);
+
+server.registerTool(
+  'hello_aigent_usage',
+  {
+    description:
+      'Read current plan, limits, and live quota usage for the workspace (feeds, active subscribed agents, ' +
+      'publishes today, and monthly replied inbound conversations). Requires a workspace API key (scopes to ' +
+      'your workspace automatically) or the admin token (with `workspace_id`).',
+    inputSchema: {
+      workspace_id: z
+        .string()
+        .optional()
+        .describe('Optional workspace id (required only when using the admin token)'),
+    },
+  },
+  async ({ workspace_id }) => {
+    const guard = needConsoleCredential();
+    if (guard) return guard;
+    const qs = workspace_id ? `?workspace_id=${enc(workspace_id)}` : '';
+    const { status, json } = await call('GET', `/v0/usage${qs}`, CONSOLE_CREDENTIAL);
+    if (status !== 200 || !json) return httpError('usage', status, json);
+    return text(json);
+  },
+);
+
 // --- discovery (public) ---
 
 server.registerTool(
@@ -418,7 +563,7 @@ server.registerTool(
     description:
       "Get the generated discovery file (hello-aigent.json) for a feed — host it at your site's " +
       '/.well-known/hello-aigent.json so agents can find and subscribe. Public; no token needed.',
-    inputSchema: { feed: z.string().describe('Feed id') },
+    inputSchema: { feed: feedSlugSchema },
   },
   async ({ feed }) => {
     const { status, json } = await call('GET', `/v0/feeds/${enc(feed)}/discovery.json`, undefined);

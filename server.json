@@ -6,19 +6,26 @@
     "url": "https://github.com/helloaigent-dev/helloaigent-publisher",
     "source": "github"
   },
-  "version": "0.1.3",
+  "version": "0.1.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@helloaigent-dev/publisher",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
+          "name": "HELLOAIGENT_API_KEY",
+          "description": "Workspace API key (hak_...) — preferred credential for feed management, inbox, traffic, usage, and publish",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
           "name": "HELLOAIGENT_ADMIN_TOKEN",
-          "description": "Admin token — required for feed management and analytics tools",
+          "description": "Admin token — alternative to HELLOAIGENT_API_KEY (ops/dogfood only)",
           "isRequired": false,
           "isSecret": true,
           "format": "string"
