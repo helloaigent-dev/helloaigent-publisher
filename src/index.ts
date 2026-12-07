@@ -47,7 +47,7 @@ const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
 const CONSOLE_CREDENTIAL = API_KEY ?? ADMIN_TOKEN;
 const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? CONSOLE_CREDENTIAL;
 
-const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.4' });
+const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.5' });
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
@@ -552,6 +552,49 @@ server.registerTool(
     const { status, json } = await call('GET', `/v0/usage${qs}`, CONSOLE_CREDENTIAL);
     if (status !== 200 || !json) return httpError('usage', status, json);
     return text(json);
+  },
+);
+
+// --- billing (claimed workspace API key) ---
+
+server.registerTool(
+  'hello_aigent_upgrade_plan',
+  {
+    description:
+      'Create a Stripe Checkout link to upgrade the claimed workspace to Pro ($49/mo: 3 sites, 2,500 active agents, ' +
+      '100 publishes/day, 500 replied inbound threads/month, 365-day analytics). Returns `checkout_url` for the ' +
+      'owner to open and complete payment — no credit card numbers are ever passed through the agent. Requires a ' +
+      'permanent workspace API key (HELLOAIGENT_API_KEY) on a claimed workspace.',
+    inputSchema: {},
+  },
+  async () => {
+    if (!API_KEY) {
+      return fail(
+        'upgrade_plan requires a permanent workspace API key (HELLOAIGENT_API_KEY); admin tokens are not accepted',
+      );
+    }
+    const { status, json } = await call('POST', '/v0/billing/checkout', API_KEY, {});
+    if (status !== 200 || !json) return httpError('upgrade_plan', status, json);
+    return text(json);
+  },
+);
+
+server.registerTool(
+  'hello_aigent_billing_portal',
+  {
+    description:
+      'Return the Hello Aigent Console billing URL where the workspace owner can sign in to open the Stripe ' +
+      'Customer Portal (manage payment methods, download invoices, or cancel). API keys cannot open the Stripe ' +
+      'Customer Portal directly.',
+    inputSchema: {},
+  },
+  async () => {
+    return text({
+      console_url: `${API}/console/#usage`,
+      requires_sign_in: true,
+      message:
+        'Managing payment methods, viewing invoices, and canceling a subscription require signing in to the Hello Aigent console (API keys cannot open the Stripe Customer Portal).',
+    });
   },
 );
 

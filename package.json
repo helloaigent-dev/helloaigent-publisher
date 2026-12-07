@@ -1,6 +1,6 @@
 {
   "name": "@helloaigent-dev/publisher",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "mcpName": "io.github.helloaigent-dev/helloaigent-publisher",
   "description": "Hello Aigent publisher MCP — an MCP server that lets an agent run a publisher's feed: create feeds, verify sites, configure inbound agent inbox, publish signed updates, and read traffic, usage, and analytics.",
   "license": "MIT",
