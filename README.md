@@ -10,7 +10,7 @@ A marketer operates their owned agent audience by telling their agent — no CLI
 |---|---|---|
 | `hello_aigent_create_feed` | workspace key or admin | Mint a feed + Ed25519 keypair + publisher token; returns the discovery file |
 | `hello_aigent_list_feeds` | workspace key or admin | List feeds you own |
-| `hello_aigent_publish` | publish token, workspace key, or admin | Build + server-sign an update; delivered to subscribers |
+| `hello_aigent_publish` | publish token, workspace key, or admin | Build + server-sign an update (supports `audience: "subscribers_only"` VIP agent perks) |
 | `hello_aigent_report_event` | publish token, workspace key, or admin | Report an action outcome (the "acted" analytics signal) |
 | `hello_aigent_overview` | workspace key or admin | KPI tiles, fetch sparkline, recent activity |
 | `hello_aigent_funnel` | workspace key or admin | subscribed → returned → acted funnel |

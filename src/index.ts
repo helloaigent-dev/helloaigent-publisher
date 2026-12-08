@@ -47,7 +47,7 @@ const ADMIN_TOKEN = process.env.HELLOAIGENT_ADMIN_TOKEN;
 const CONSOLE_CREDENTIAL = API_KEY ?? ADMIN_TOKEN;
 const PUBLISH_TOKEN = process.env.HELLOAIGENT_TOKEN ?? CONSOLE_CREDENTIAL;
 
-const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.5' });
+const server = new McpServer({ name: 'hello-aigent-publisher', version: '0.1.6' });
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
@@ -157,6 +157,12 @@ server.registerTool(
     inputSchema: {
       feed: z.string().describe('Feed id to publish to'),
       type: z.enum(['offer', 'announcement', 'restock', 'content']).describe('Update type'),
+      audience: z
+        .enum(['public', 'subscribers_only'])
+        .optional()
+        .describe(
+          'Optional audience: "public" (default) or "subscribers_only" (VIP perk delivered exclusively to subscribed agents, excluded from public /offers & llms.txt)',
+        ),
       title: z.string().max(160),
       summary: z.string().max(500).describe('One-line summary shown to agents'),
       body_markdown: z.string().describe('Markdown body of the update'),
@@ -176,12 +182,13 @@ server.registerTool(
         .describe('Callable actions (name, endpoint, input_schema)'),
     },
   },
-  async ({ feed, type, title, summary, body_markdown, data, actions }) => {
+  async ({ feed, type, audience, title, summary, body_markdown, data, actions }) => {
     const guard = needPublish();
     if (guard) return guard;
     const { status, json } = await call('POST', '/v0/publish', PUBLISH_TOKEN, {
       feed,
       type,
+      ...(audience ? { audience } : {}),
       title,
       summary,
       body_markdown,
